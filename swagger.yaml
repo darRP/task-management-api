@@ -1,0 +1,1532 @@
+openapi: 3.0.3
+info:
+  title: API REST - Gestión de Tareas
+  description: |
+    API REST desarrollada en Node.js con Express, PostgreSQL, autenticación JWT y sistema de roles (ADMIN, EJECUTOR, AUDITOR).
+    
+    ## Características Principales
+    
+    - ✅ Autenticación JWT con roles (ADMIN, EJECUTOR, AUDITOR)
+    - ✅ CRUD completo de usuarios (solo ADMIN)
+    - ✅ CRUD completo de tareas
+    - ✅ Sistema de comentarios en tareas vencidas
+    - ✅ Cambio de contraseña con validación
+    - ✅ Contraseñas temporales para nuevos usuarios
+    - ✅ Validación de estados de tareas
+    
+    ## Roles y Permisos
+    
+    ### ADMIN
+    - Crear, actualizar y eliminar usuarios
+    - Crear, actualizar y eliminar tareas
+    - Ver todas las tareas
+    - Cambiar estado de cualquier tarea
+    - Agregar comentarios a cualquier tarea
+    
+    ### EJECUTOR
+    - Ver solo sus tareas asignadas
+    - Cambiar estado de sus tareas (no vencidas)
+    - Agregar comentarios a sus tareas vencidas
+    - No puede crear/actualizar/eliminar tareas
+    - No puede gestionar usuarios
+    
+    ### AUDITOR
+    - Ver todas las tareas (solo lectura)
+    - Ver detalle de cualquier tarea
+    - No puede modificar nada (solo lectura)
+    
+    ## Estados de Tareas
+    
+    - **ASIGNADO**: Tarea recién creada, asignada a un ejecutor
+    - **EN_PROCESO**: Tarea en desarrollo
+    - **COMPLETADO**: Tarea finalizada
+    - **VENCIDO**: Tarea cuya fecha de vencimiento ha pasado
+    
+    ## Transiciones Válidas de Estados
+    
+    - ASIGNADO → EN_PROCESO ✅
+    - EN_PROCESO → COMPLETADO ✅
+    - EN_PROCESO → VENCIDO ✅
+    - VENCIDO → EN_PROCESO ✅ (reactivación)
+    - COMPLETADO → (ninguno) ❌
+    
+  version: 1.0.0
+  contact:
+    name: API Support
+    email: support@example.com
+
+servers:
+  - url: http://localhost:3000
+    description: Servidor de desarrollo local
+  - url: https://api.example.com
+    description: Servidor de producción (ejemplo)
+
+tags:
+  - name: Auth
+    description: Endpoints de autenticación y gestión de sesión
+  - name: Users
+    description: Gestión de usuarios (solo ADMIN)
+    x-access: ADMIN
+  - name: Tasks
+    description: Gestión de tareas
+  - name: Health
+    description: Endpoints de salud y estado del sistema
+
+security:
+  - bearerAuth: []
+
+paths:
+  # ============================================
+  # AUTENTICACIÓN
+  # ============================================
+  /auth/login:
+    post:
+      tags:
+        - Auth
+      summary: Iniciar sesión
+      description: |
+        Autentica un usuario y retorna un token JWT que identifica su perfil (rol).
+        
+        **Usuarios de prueba:**
+        - `admin` / `admin123` (ADMIN)
+        - `ejecutor` / `ejecutor123` (EJECUTOR)
+        - `auditor` / `auditor123` (AUDITOR)
+        
+        El token retornado debe incluirse en el header `Authorization: Bearer <token>` para acceder a endpoints protegidos.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - username
+                - password
+              properties:
+                username:
+                  type: string
+                  example: admin
+                  description: Nombre de usuario
+                password:
+                  type: string
+                  format: password
+                  example: admin123
+                  description: Contraseña del usuario
+            examples:
+              admin:
+                summary: Login como Administrador
+                value:
+                  username: admin
+                  password: admin123
+              ejecutor:
+                summary: Login como Ejecutor
+                value:
+                  username: ejecutor
+                  password: ejecutor123
+              auditor:
+                summary: Login como Auditor
+                value:
+                  username: auditor
+                  password: auditor123
+      responses:
+        '200':
+          description: Login exitoso
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+              examples:
+                success:
+                  summary: Login exitoso
+                  value:
+                    success: true
+                    message: Inicio de sesión exitoso
+                    data:
+                      user:
+                        id: 1
+                        username: admin
+                        role: ADMIN
+                      token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6MSwidXNlcm5hbWUiOiJhZG1pbiIsInJvbGUiOiJBRE1JTiIsImlhdCI6MTYzODQ2MjQwMCwiZXhwIjoxNjM4NDY2MDAwfQ.example
+                      must_change_password: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/logout:
+    post:
+      tags:
+        - Auth
+      summary: Cerrar sesión
+      description: |
+        Invalida el token JWT actual, cerrando la sesión del usuario.
+        
+        Después de hacer logout, el token no podrá ser usado para acceder a endpoints protegidos.
+      responses:
+        '200':
+          description: Logout exitoso
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+              example:
+                success: true
+                message: Sesión cerrada exitosamente
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/profile:
+    get:
+      tags:
+        - Auth
+      summary: Obtener perfil del usuario autenticado
+      description: |
+        Retorna la información del usuario autenticado basado en el token JWT.
+        
+        No requiere parámetros adicionales, la información se extrae del token.
+      responses:
+        '200':
+          description: Perfil del usuario
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: integer
+                        example: 1
+                      username:
+                        type: string
+                        example: admin
+                      role:
+                        type: string
+                        enum: [ADMIN, EJECUTOR, AUDITOR]
+                        example: ADMIN
+              example:
+                success: true
+                data:
+                  id: 1
+                  username: admin
+                  role: ADMIN
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /auth/change-password:
+    put:
+      tags:
+        - Auth
+      summary: Cambiar contraseña
+      description: |
+        Permite a cualquier usuario autenticado cambiar su contraseña.
+        
+        **Reglas:**
+        - Si `must_change_password` es `false`, se requiere la contraseña actual
+        - Si `must_change_password` es `true` (primer login con contraseña temporal), no se requiere la contraseña actual
+        - La nueva contraseña debe tener al menos 6 caracteres
+        - La nueva contraseña debe ser diferente a la actual
+        
+        Después de cambiar la contraseña, el flag `must_change_password` se desactiva automáticamente.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - newPassword
+              properties:
+                currentPassword:
+                  type: string
+                  format: password
+                  description: Contraseña actual (requerida si must_change_password es false)
+                  example: admin123
+                newPassword:
+                  type: string
+                  format: password
+                  minLength: 6
+                  description: Nueva contraseña (mínimo 6 caracteres)
+                  example: nuevaContraseña123
+            examples:
+              normal:
+                summary: Cambio normal (con contraseña actual)
+                value:
+                  currentPassword: admin123
+                  newPassword: nuevaContraseña123
+              firstTime:
+                summary: Primer cambio (contraseña temporal)
+                value:
+                  newPassword: miNuevaContraseña123
+      responses:
+        '200':
+          description: Contraseña actualizada exitosamente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+              example:
+                success: true
+                message: Contraseña actualizada exitosamente
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ============================================
+  # USUARIOS (Solo ADMIN)
+  # ============================================
+  /users:
+    get:
+      tags:
+        - Users
+      summary: Listar todos los usuarios
+      description: |
+        Retorna una lista de todos los usuarios del sistema.
+        
+        **Requisitos:**
+        - Solo usuarios con rol ADMIN pueden acceder
+        - Las contraseñas no se incluyen en la respuesta
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Lista de usuarios
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/User'
+                  count:
+                    type: integer
+                    example: 3
+              example:
+                success: true
+                data:
+                  - id: 1
+                    username: admin
+                    role: ADMIN
+                    must_change_password: false
+                    created_at: 2024-01-01T00:00:00.000Z
+                  - id: 2
+                    username: ejecutor
+                    role: EJECUTOR
+                    must_change_password: false
+                    created_at: 2024-01-01T00:00:00.000Z
+                count: 2
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+    post:
+      tags:
+        - Users
+      summary: Crear nuevo usuario
+      description: |
+        Crea un nuevo usuario en el sistema.
+        
+        **Reglas:**
+        - Solo usuarios con rol ADMIN pueden crear usuarios
+        - Solo se pueden crear usuarios con rol EJECUTOR o AUDITOR (no ADMIN)
+        - Si no se proporciona contraseña, se genera una contraseña temporal automáticamente
+        - Los usuarios creados con contraseña temporal tienen `must_change_password: true`
+        - El usuario debe cambiar su contraseña en el primer login
+        
+        **Respuesta incluye:**
+        - Datos del usuario creado (sin contraseña)
+        - `tempPassword`: Contraseña temporal generada (si aplica)
+        - `warning`: Mensaje sobre cambio obligatorio de contraseña
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - username
+                - role
+              properties:
+                username:
+                  type: string
+                  minLength: 3
+                  maxLength: 50
+                  example: nuevo_ejecutor
+                  description: Nombre de usuario único
+                role:
+                  type: string
+                  enum: [EJECUTOR, AUDITOR]
+                  example: EJECUTOR
+                  description: Rol del usuario (solo EJECUTOR o AUDITOR)
+                password:
+                  type: string
+                  format: password
+                  description: Contraseña (opcional, si no se proporciona se genera una temporal)
+                  example: contraseña123
+            examples:
+              ejecutor:
+                summary: Crear usuario EJECUTOR
+                value:
+                  username: nuevo_ejecutor
+                  role: EJECUTOR
+              auditor:
+                summary: Crear usuario AUDITOR
+                value:
+                  username: nuevo_auditor
+                  role: AUDITOR
+              withPassword:
+                summary: Crear usuario con contraseña específica
+                value:
+                  username: ejecutor_con_password
+                  role: EJECUTOR
+                  password: miContraseña123
+      responses:
+        '201':
+          description: Usuario creado exitosamente
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: Usuario creado exitosamente
+                  data:
+                    $ref: '#/components/schemas/User'
+                  tempPassword:
+                    type: string
+                    description: Contraseña temporal generada (solo si no se proporcionó contraseña)
+                    example: AbCdEf123456
+                  warning:
+                    type: string
+                    description: Advertencia sobre cambio de contraseña
+                    example: El usuario debe cambiar su contraseña en el primer login
+              examples:
+                withTempPassword:
+                  summary: Usuario creado con contraseña temporal
+                  value:
+                    success: true
+                    message: Usuario creado exitosamente
+                    data:
+                      id: 4
+                      username: nuevo_ejecutor
+                      role: EJECUTOR
+                      must_change_password: true
+                      created_at: 2024-01-15T10:30:00.000Z
+                    tempPassword: AbCdEf123456
+                    warning: El usuario debe cambiar su contraseña en el primer login
+                withPassword:
+                  summary: Usuario creado con contraseña específica
+                  value:
+                    success: true
+                    message: Usuario creado exitosamente
+                    data:
+                      id: 5
+                      username: ejecutor_con_password
+                      role: EJECUTOR
+                      must_change_password: false
+                      created_at: 2024-01-15T10:30:00.000Z
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /users/{id}:
+    get:
+      tags:
+        - Users
+      summary: Obtener usuario por ID
+      description: |
+        Retorna la información de un usuario específico por su ID.
+        
+        **Requisitos:**
+        - Solo usuarios con rol ADMIN pueden acceder
+        - La contraseña no se incluye en la respuesta
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+          description: ID del usuario
+          example: 1
+      responses:
+        '200':
+          description: Usuario encontrado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/User'
+              example:
+                success: true
+                data:
+                  id: 1
+                  username: admin
+                  role: ADMIN
+                  must_change_password: false
+                  created_at: 2024-01-01T00:00:00.000Z
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      tags:
+        - Users
+      summary: Actualizar usuario
+      description: |
+        Actualiza la información de un usuario existente.
+        
+        **Reglas:**
+        - Solo usuarios con rol ADMIN pueden actualizar usuarios
+        - No se pueden modificar usuarios con rol ADMIN
+        - Solo se pueden asignar roles EJECUTOR o AUDITOR
+        - Si se actualiza la contraseña, el flag `must_change_password` se desactiva automáticamente
+        - Todos los campos son opcionales (solo se actualizan los proporcionados)
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+          description: ID del usuario a actualizar
+          example: 2
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username:
+                  type: string
+                  minLength: 3
+                  maxLength: 50
+                  example: ejecutor_actualizado
+                  description: Nuevo nombre de usuario
+                role:
+                  type: string
+                  enum: [EJECUTOR, AUDITOR]
+                  example: EJECUTOR
+                  description: Nuevo rol (solo EJECUTOR o AUDITOR)
+                password:
+                  type: string
+                  format: password
+                  example: nuevaContraseña123
+                  description: Nueva contraseña
+            example:
+              username: ejecutor_actualizado
+              role: EJECUTOR
+      responses:
+        '200':
+          description: Usuario actualizado exitosamente
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: Usuario actualizado exitosamente
+                  data:
+                    $ref: '#/components/schemas/User'
+              example:
+                success: true
+                message: Usuario actualizado exitosamente
+                data:
+                  id: 2
+                  username: ejecutor_actualizado
+                  role: EJECUTOR
+                  must_change_password: false
+                  created_at: 2024-01-01T00:00:00.000Z
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags:
+        - Users
+      summary: Eliminar usuario
+      description: |
+        Elimina un usuario del sistema.
+        
+        **Reglas:**
+        - Solo usuarios con rol ADMIN pueden eliminar usuarios
+        - No se pueden eliminar usuarios con rol ADMIN
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+          description: ID del usuario a eliminar
+          example: 4
+      responses:
+        '200':
+          description: Usuario eliminado exitosamente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+              example:
+                success: true
+                message: Usuario eliminado exitosamente
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ============================================
+  # TAREAS
+  # ============================================
+  /tasks:
+    get:
+      tags:
+        - Tasks
+      summary: Listar todas las tareas
+      description: |
+        Retorna una lista de todas las tareas del sistema.
+        
+        **Comportamiento por rol:**
+        - **ADMIN**: Ve todas las tareas
+        - **EJECUTOR**: Ve todas las tareas (pero solo puede modificar las suyas)
+        - **AUDITOR**: Ve todas las tareas (solo lectura)
+        
+        Las tareas incluyen sus comentarios si los tienen.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Lista de tareas
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Task'
+                  count:
+                    type: integer
+                    example: 2
+              example:
+                success: true
+                data:
+                  - id: 1
+                    title: Implementar autenticación JWT
+                    description: Desarrollar el sistema de autenticación con JSON Web Tokens
+                    due_date: 2024-12-31
+                    status: ASIGNADO
+                    assigned_to: 2
+                    created_at: 2024-01-01T00:00:00.000Z
+                    comments: []
+                  - id: 2
+                    title: Revisar código de seguridad
+                    description: Realizar una auditoría de seguridad del código fuente
+                    due_date: 2023-01-15
+                    status: VENCIDO
+                    assigned_to: 2
+                    created_at: 2024-01-01T00:00:00.000Z
+                    comments:
+                      - id: 1
+                        task_id: 2
+                        comment: Esta tarea se retrasó debido a problemas técnicos
+                        created_at: 2024-01-16T10:00:00.000Z
+                count: 2
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    post:
+      tags:
+        - Tasks
+      summary: Crear nueva tarea
+      description: |
+        Crea una nueva tarea en el sistema.
+        
+        **Requisitos:**
+        - Solo usuarios con rol ADMIN pueden crear tareas
+        - El usuario asignado debe existir y tener rol EJECUTOR
+        - La tarea se crea con estado `ASIGNADO` por defecto
+        - La fecha de vencimiento debe ser válida (formato YYYY-MM-DD)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - title
+                - description
+                - dueDate
+                - assignedUserId
+              properties:
+                title:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                  example: Implementar autenticación JWT
+                  description: Título de la tarea
+                description:
+                  type: string
+                  example: Desarrollar el sistema de autenticación con JSON Web Tokens y roles
+                  description: Descripción detallada de la tarea
+                dueDate:
+                  type: string
+                  format: date
+                  example: 2024-12-31
+                  description: Fecha de vencimiento (formato YYYY-MM-DD)
+                assignedUserId:
+                  type: integer
+                  example: 2
+                  description: ID del usuario EJECUTOR al que se asigna la tarea
+            example:
+              title: Implementar autenticación JWT
+              description: Desarrollar el sistema de autenticación con JSON Web Tokens y roles
+              dueDate: 2024-12-31
+              assignedUserId: 2
+      responses:
+        '201':
+          description: Tarea creada exitosamente
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: Tarea creada exitosamente
+                  data:
+                    $ref: '#/components/schemas/Task'
+              example:
+                success: true
+                message: Tarea creada exitosamente
+                data:
+                  id: 1
+                  title: Implementar autenticación JWT
+                  description: Desarrollar el sistema de autenticación con JSON Web Tokens y roles
+                  due_date: 2024-12-31
+                  status: ASIGNADO
+                  assigned_to: 2
+                  created_at: 2024-01-15T10:30:00.000Z
+                  comments: []
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /tasks/my-tasks:
+    get:
+      tags:
+        - Tasks
+      summary: Listar mis tareas asignadas (EJECUTOR)
+      description: |
+        Retorna solo las tareas asignadas al usuario autenticado.
+        
+        **Requisitos:**
+        - Principalmente diseñado para usuarios con rol EJECUTOR
+        - Solo retorna tareas donde `assigned_to` coincide con el ID del usuario autenticado
+        - Las tareas incluyen sus comentarios si los tienen
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Lista de tareas asignadas al usuario
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Task'
+                  count:
+                    type: integer
+                    example: 2
+              example:
+                success: true
+                data:
+                  - id: 1
+                    title: Implementar autenticación JWT
+                    description: Desarrollar el sistema de autenticación
+                    due_date: 2024-12-31
+                    status: ASIGNADO
+                    assigned_to: 2
+                    created_at: 2024-01-01T00:00:00.000Z
+                    comments: []
+                count: 1
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /tasks/{id}:
+    get:
+      tags:
+        - Tasks
+      summary: Obtener tarea por ID
+      description: |
+        Retorna la información detallada de una tarea específica.
+        
+        **Comportamiento por rol:**
+        - **ADMIN**: Puede ver cualquier tarea
+        - **EJECUTOR**: Solo puede ver sus propias tareas (donde `assigned_to` coincide con su ID)
+        - **AUDITOR**: Puede ver cualquier tarea (solo lectura)
+        
+        La respuesta incluye los comentarios de la tarea si los tiene.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+          description: ID de la tarea
+          example: 1
+      responses:
+        '200':
+          description: Tarea encontrada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    $ref: '#/components/schemas/Task'
+              example:
+                success: true
+                data:
+                  id: 1
+                  title: Implementar autenticación JWT
+                  description: Desarrollar el sistema de autenticación con JSON Web Tokens
+                  due_date: 2024-12-31
+                  status: ASIGNADO
+                  assigned_to: 2
+                  created_at: 2024-01-01T00:00:00.000Z
+                  comments: []
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      tags:
+        - Tasks
+      summary: Actualizar tarea
+      description: |
+        Actualiza la información de una tarea existente.
+        
+        **Requisitos:**
+        - Solo usuarios con rol ADMIN pueden actualizar tareas
+        - Solo se pueden actualizar tareas con estado `ASIGNADO`
+        - Todos los campos son opcionales (solo se actualizan los proporcionados)
+        - El usuario asignado debe existir y tener rol EJECUTOR
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+          description: ID de la tarea a actualizar
+          example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                  example: Tarea actualizada
+                  description: Nuevo título
+                description:
+                  type: string
+                  example: Nueva descripción de la tarea
+                  description: Nueva descripción
+                dueDate:
+                  type: string
+                  format: date
+                  example: 2025-01-15
+                  description: Nueva fecha de vencimiento
+                status:
+                  type: string
+                  enum: [ASIGNADO, EN_PROCESO, COMPLETADO, VENCIDO]
+                  example: ASIGNADO
+                  description: Nuevo estado
+                assignedUserId:
+                  type: integer
+                  example: 2
+                  description: Nuevo usuario asignado (debe ser EJECUTOR)
+            example:
+              title: Tarea actualizada
+              description: Nueva descripción
+              dueDate: 2025-01-15
+      responses:
+        '200':
+          description: Tarea actualizada exitosamente
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: Tarea actualizada exitosamente
+                  data:
+                    $ref: '#/components/schemas/Task'
+              example:
+                success: true
+                message: Tarea actualizada exitosamente
+                data:
+                  id: 1
+                  title: Tarea actualizada
+                  description: Nueva descripción
+                  due_date: 2025-01-15
+                  status: ASIGNADO
+                  assigned_to: 2
+                  created_at: 2024-01-01T00:00:00.000Z
+                  comments: []
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags:
+        - Tasks
+      summary: Eliminar tarea
+      description: |
+        Elimina una tarea del sistema.
+        
+        **Requisitos:**
+        - Solo usuarios con rol ADMIN pueden eliminar tareas
+        - Solo se pueden eliminar tareas con estado `ASIGNADO`
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+          description: ID de la tarea a eliminar
+          example: 1
+      responses:
+        '200':
+          description: Tarea eliminada exitosamente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuccessResponse'
+              example:
+                success: true
+                message: Tarea eliminada exitosamente
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /tasks/assigned/{userId}:
+    get:
+      tags:
+        - Tasks
+      summary: Obtener tareas asignadas a un usuario
+      description: |
+        Retorna todas las tareas asignadas a un usuario específico.
+        
+        **Comportamiento por rol:**
+        - **ADMIN**: Puede ver tareas de cualquier usuario
+        - **EJECUTOR**: Puede ver tareas de cualquier usuario
+        - **AUDITOR**: Puede ver tareas de cualquier usuario (solo lectura)
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: integer
+          description: ID del usuario
+          example: 2
+      responses:
+        '200':
+          description: Lista de tareas asignadas al usuario
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Task'
+                  count:
+                    type: integer
+                    example: 2
+              example:
+                success: true
+                data:
+                  - id: 1
+                    title: Implementar autenticación JWT
+                    description: Desarrollar el sistema de autenticación
+                    due_date: 2024-12-31
+                    status: ASIGNADO
+                    assigned_to: 2
+                    created_at: 2024-01-01T00:00:00.000Z
+                    comments: []
+                count: 1
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /tasks/{id}/status:
+    patch:
+      tags:
+        - Tasks
+      summary: Actualizar estado de tarea
+      description: |
+        Actualiza solo el estado de una tarea.
+        
+        **Requisitos:**
+        - Pueden actualizar: ADMIN (cualquier tarea) o EJECUTOR (solo sus tareas)
+        - AUDITOR no puede actualizar estados
+        - EJECUTOR no puede actualizar tareas vencidas
+        - Debe seguir las transiciones válidas de estados
+        
+        **Transiciones Válidas:**
+        - ASIGNADO → EN_PROCESO ✅
+        - EN_PROCESO → COMPLETADO ✅
+        - EN_PROCESO → VENCIDO ✅
+        - VENCIDO → EN_PROCESO ✅ (reactivación)
+        - COMPLETADO → (ninguno) ❌
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+          description: ID de la tarea
+          example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - status
+              properties:
+                status:
+                  type: string
+                  enum: [ASIGNADO, EN_PROCESO, COMPLETADO, VENCIDO]
+                  example: EN_PROCESO
+                  description: Nuevo estado de la tarea
+            example:
+              status: EN_PROCESO
+      responses:
+        '200':
+          description: Estado actualizado exitosamente
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: Estado de la tarea actualizado exitosamente
+                  data:
+                    $ref: '#/components/schemas/Task'
+              example:
+                success: true
+                message: Estado de la tarea actualizado exitosamente
+                data:
+                  id: 1
+                  title: Implementar autenticación JWT
+                  description: Desarrollar el sistema de autenticación
+                  due_date: 2024-12-31
+                  status: EN_PROCESO
+                  assigned_to: 2
+                  created_at: 2024-01-01T00:00:00.000Z
+                  comments: []
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /tasks/{id}/comments:
+    post:
+      tags:
+        - Tasks
+      summary: Agregar comentario a tarea
+      description: |
+        Agrega un comentario a una tarea.
+        
+        **Requisitos:**
+        - Pueden comentar: ADMIN (cualquier tarea) o EJECUTOR (solo sus tareas vencidas)
+        - AUDITOR no puede agregar comentarios
+        - EJECUTOR solo puede comentar tareas vencidas
+        - El comentario no puede estar vacío
+        
+        **Nota:** Los comentarios se almacenan en la tabla `task_comments` y se incluyen automáticamente cuando se consulta una tarea.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+          description: ID de la tarea
+          example: 2
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - comment
+              properties:
+                comment:
+                  type: string
+                  minLength: 1
+                  example: Esta tarea se retrasó debido a problemas técnicos. Se está trabajando en la solución.
+                  description: Texto del comentario
+            example:
+              comment: Esta tarea se retrasó debido a problemas técnicos. Se está trabajando en la solución.
+      responses:
+        '200':
+          description: Comentario agregado exitosamente
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: Comentario agregado exitosamente
+                  data:
+                    $ref: '#/components/schemas/Task'
+              example:
+                success: true
+                message: Comentario agregado exitosamente
+                data:
+                  id: 2
+                  title: Revisar código de seguridad
+                  description: Realizar una auditoría de seguridad
+                  due_date: 2023-01-15
+                  status: VENCIDO
+                  assigned_to: 2
+                  created_at: 2024-01-01T00:00:00.000Z
+                  comments:
+                    - id: 1
+                      task_id: 2
+                      comment: Esta tarea se retrasó debido a problemas técnicos. Se está trabajando en la solución.
+                      created_at: 2024-01-16T10:00:00.000Z
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ============================================
+  # HEALTH CHECK
+  # ============================================
+  /health:
+    get:
+      tags:
+        - Health
+      summary: Health check
+      description: |
+        Endpoint para verificar el estado de la API.
+        
+        No requiere autenticación.
+      security: []
+      responses:
+        '200':
+          description: API funcionando correctamente
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: OK
+                  message:
+                    type: string
+                    example: API funcionando correctamente
+                  timestamp:
+                    type: string
+                    format: date-time
+                    example: 2024-01-15T10:30:00.000Z
+              example:
+                status: OK
+                message: API funcionando correctamente
+                timestamp: 2024-01-15T10:30:00.000Z
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Autenticación mediante JWT (JSON Web Token).
+        
+        Para obtener un token, usa el endpoint `/auth/login`.
+        
+        Incluye el token en el header:
+        ```
+        Authorization: Bearer <token>
+        ```
+
+  schemas:
+    User:
+      type: object
+      description: Usuario del sistema
+      properties:
+        id:
+          type: integer
+          example: 1
+          description: ID único del usuario
+        username:
+          type: string
+          example: admin
+          description: Nombre de usuario único
+        role:
+          type: string
+          enum: [ADMIN, EJECUTOR, AUDITOR]
+          example: ADMIN
+          description: Rol del usuario
+        must_change_password:
+          type: boolean
+          example: false
+          description: Indica si el usuario debe cambiar su contraseña en el próximo login
+        created_at:
+          type: string
+          format: date-time
+          example: 2024-01-01T00:00:00.000Z
+          description: Fecha de creación del usuario
+      required:
+        - id
+        - username
+        - role
+        - must_change_password
+        - created_at
+
+    Task:
+      type: object
+      description: Tarea del sistema
+      properties:
+        id:
+          type: integer
+          example: 1
+          description: ID único de la tarea
+        title:
+          type: string
+          example: Implementar autenticación JWT
+          description: Título de la tarea
+        description:
+          type: string
+          example: Desarrollar el sistema de autenticación con JSON Web Tokens y roles
+          description: Descripción detallada de la tarea
+        due_date:
+          type: string
+          format: date
+          example: 2024-12-31
+          description: Fecha de vencimiento de la tarea (formato YYYY-MM-DD)
+        status:
+          type: string
+          enum: [ASIGNADO, EN_PROCESO, COMPLETADO, VENCIDO]
+          example: ASIGNADO
+          description: Estado actual de la tarea
+        assigned_to:
+          type: integer
+          example: 2
+          description: ID del usuario EJECUTOR asignado a la tarea
+        created_at:
+          type: string
+          format: date-time
+          example: 2024-01-01T00:00:00.000Z
+          description: Fecha de creación de la tarea
+        comments:
+          type: array
+          items:
+            $ref: '#/components/schemas/TaskComment'
+          description: Lista de comentarios de la tarea
+          example: []
+      required:
+        - id
+        - title
+        - description
+        - due_date
+        - status
+        - assigned_to
+        - created_at
+        - comments
+
+    TaskComment:
+      type: object
+      description: Comentario de una tarea
+      properties:
+        id:
+          type: integer
+          example: 1
+          description: ID único del comentario
+        task_id:
+          type: integer
+          example: 2
+          description: ID de la tarea a la que pertenece el comentario
+        comment:
+          type: string
+          example: Esta tarea se retrasó debido a problemas técnicos
+          description: Texto del comentario
+        created_at:
+          type: string
+          format: date-time
+          example: 2024-01-16T10:00:00.000Z
+          description: Fecha de creación del comentario
+      required:
+        - id
+        - task_id
+        - comment
+        - created_at
+
+    LoginResponse:
+      type: object
+      description: Respuesta del endpoint de login
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
+          example: Inicio de sesión exitoso
+        data:
+          type: object
+          properties:
+            user:
+              $ref: '#/components/schemas/User'
+            token:
+              type: string
+              example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+              description: Token JWT para autenticación
+            must_change_password:
+              type: boolean
+              example: false
+              description: Indica si el usuario debe cambiar su contraseña
+          required:
+            - user
+            - token
+            - must_change_password
+      required:
+        - success
+        - message
+        - data
+
+    SuccessResponse:
+      type: object
+      description: Respuesta genérica de éxito
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
+          example: Operación exitosa
+      required:
+        - success
+        - message
+
+    ErrorResponse:
+      type: object
+      description: Respuesta de error
+      properties:
+        success:
+          type: boolean
+          example: false
+        message:
+          type: string
+          example: Mensaje de error descriptivo
+      required:
+        - success
+        - message
+
+  responses:
+    BadRequest:
+      description: Solicitud incorrecta (400)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: El nombre de usuario ya existe
+
+    Unauthorized:
+      description: No autenticado o token inválido (401)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            noToken:
+              summary: Sin token
+              value:
+                success: false
+                message: Token no proporcionado
+            invalidToken:
+              summary: Token inválido
+              value:
+                success: false
+                message: Token inválido
+            expiredToken:
+              summary: Token expirado
+              value:
+                success: false
+                message: Token expirado
+
+    Forbidden:
+      description: No autorizado - Permisos insuficientes (403)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            adminOnly:
+              summary: Solo ADMIN
+              value:
+                success: false
+                message: No tienes permiso para acceder a este recurso. Se requiere rol ADMIN
+            auditorReadOnly:
+              summary: Auditor solo lectura
+              value:
+                success: false
+                message: Los auditores solo tienen permisos de lectura. No pueden modificar tareas
+
+    NotFound:
+      description: Recurso no encontrado (404)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            userNotFound:
+              summary: Usuario no encontrado
+              value:
+                success: false
+                message: Usuario no encontrado
+            taskNotFound:
+              summary: Tarea no encontrada
+              value:
+                success: false
+                message: Tarea no encontrada
+
+    InternalServerError:
+      description: Error interno del servidor (500)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: Error interno del servidor
